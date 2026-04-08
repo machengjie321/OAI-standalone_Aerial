@@ -61,6 +61,7 @@ void nvIPC_send_stop_request()
 
 static uint16_t old_sfn = 0;
 static uint16_t old_slot = 0;
+static bool have_old_slot = false;
 ////////////////////////////////////////////////////////////////////////
 // Handle an RX message
 static int ipc_handle_rx_msg(nv_ipc_t *ipc, nv_ipc_msg_t *msg)
@@ -94,39 +95,60 @@ static int ipc_handle_rx_msg(nv_ipc_t *ipc, nv_ipc_msg_t *msg)
       case NFAPI_NR_PHY_MSG_TYPE_RX_DATA_INDICATION: {
         uint8_t *pReadData = msg->data_buf;
         int dataBufLen = msg->data_len;
-        uint8_t *data_end = msg->data_buf + dataBufLen;
-        nfapi_nr_rx_data_indication_t ind;
+        uint8_t *data_end = msg->data_buf != NULL ? msg->data_buf + dataBufLen : NULL;
+        nfapi_nr_rx_data_indication_t ind = {0};
         ind.header.message_id = fapi_msg.message_id;
         ind.header.message_length = fapi_msg.message_length;
-        aerial_unpack_nr_rx_data_indication(
-            &pReadPackedMessage,
-            end,
-            &pReadData,
-            data_end,
-            &ind,
-            &vnf_p7_config->_public.codec_config);
-        NFAPI_TRACE(NFAPI_TRACE_INFO, "%s: Handling RX Indication\n", __FUNCTION__);
-        if (vnf_p7_config->_public.nr_rx_data_indication) {
-          (vnf_p7_config->_public.nr_rx_data_indication)(&ind);
-          for (int i = 0; i < ind.number_of_pdus; ++i) {
+        bool unpack_ok = aerial_unpack_nr_rx_data_indication(&pReadPackedMessage,
+                                                             end,
+                                                             &pReadData,
+                                                             data_end,
+                                                             &ind,
+                                                             &vnf_p7_config->_public.codec_config);
+        if (!unpack_ok) {
+          LOG_E(NFAPI_VNF,
+                "%s: failed to unpack RX_DATA.indication (0x%04x) msg_len=%d data_len=%d\n",
+                __FUNCTION__,
+                fapi_msg.message_id,
+                msg->msg_len,
+                msg->data_len);
+          for (int i = 0; ind.pdu_list != NULL && i < ind.number_of_pdus; ++i) {
             free(ind.pdu_list[i].pdu);
           }
           free(ind.pdu_list);
+          break;
         }
+        NFAPI_TRACE(NFAPI_TRACE_INFO, "%s: Handling RX Indication\n", __FUNCTION__);
+        if (vnf_p7_config->_public.nr_rx_data_indication) {
+          (vnf_p7_config->_public.nr_rx_data_indication)(&ind);
+        }
+        for (int i = 0; ind.pdu_list != NULL && i < ind.number_of_pdus; ++i) {
+          free(ind.pdu_list[i].pdu);
+        }
+        free(ind.pdu_list);
         break;
       }
 
       case NFAPI_NR_PHY_MSG_TYPE_SRS_INDICATION: {
         uint8_t *pReadData = msg->data_buf;
         int dataBufLen = msg->data_len;
-        uint8_t *data_end = msg->data_buf + dataBufLen;
-        nfapi_nr_srs_indication_t ind;
-        aerial_unpack_nr_srs_indication(&pReadPackedMessage,
-                                        end,
-                                        &pReadData,
-                                        data_end,
-                                        &ind,
-                                        &vnf_p7_config->_public.codec_config);
+        uint8_t *data_end = msg->data_buf != NULL ? msg->data_buf + dataBufLen : NULL;
+        nfapi_nr_srs_indication_t ind = {0};
+        bool unpack_ok = aerial_unpack_nr_srs_indication(&pReadPackedMessage,
+                                                         end,
+                                                         &pReadData,
+                                                         data_end,
+                                                         &ind,
+                                                         &vnf_p7_config->_public.codec_config);
+        if (!unpack_ok) {
+          LOG_E(NFAPI_VNF,
+                "%s: failed to unpack SRS.indication (0x%04x) msg_len=%d data_len=%d\n",
+                __FUNCTION__,
+                fapi_msg.message_id,
+                msg->msg_len,
+                msg->data_len);
+          break;
+        }
         if (vnf_p7_config->_public.nr_srs_indication) {
           (vnf_p7_config->_public.nr_srs_indication)(&ind);
         }
@@ -143,7 +165,7 @@ static int ipc_handle_rx_msg(nv_ipc_t *ipc, nv_ipc_msg_t *msg)
           // add 1 to current sfn number
           uint16_t old_slot_plus = ((old_slot + 1) % 20);
           uint16_t old_sfn_plus = old_slot_plus == 0 ? ((old_sfn + 1) % 1024) : old_sfn;
-          if (old_slot_plus != ind.slot || old_sfn_plus != ind.sfn) {
+          if (have_old_slot && (old_slot_plus != ind.slot || old_sfn_plus != ind.sfn)) {
             LOG_E(NFAPI_VNF,
                   "\n============================================================================\n"
                   "sfn slot doesn't match unpacked one! L2->L1 %d.%d  vs L1->L2 %d.%d  \n"
@@ -155,16 +177,63 @@ static int ipc_handle_rx_msg(nv_ipc_t *ipc, nv_ipc_msg_t *msg)
           }
           old_sfn = ind.sfn;
           old_slot = ind.slot;
+          have_old_slot = true;
           if (vnf_p7_config->_public.nr_slot_indication) {
             (vnf_p7_config->_public.nr_slot_indication)(&ind);
           }
         }
         break;
       }
-      case NFAPI_NR_PHY_MSG_TYPE_CRC_INDICATION:
-      case NFAPI_NR_PHY_MSG_TYPE_UCI_INDICATION:
       case NFAPI_NR_PHY_MSG_TYPE_RACH_INDICATION: {
         vnf_nr_handle_p7_message(msg->msg_buf, msg->msg_len, vnf_p7_config);
+        break;
+      }
+      case NFAPI_NR_PHY_MSG_TYPE_CRC_INDICATION: {
+        nfapi_nr_crc_indication_t ind = {0};
+        ind.header.message_id = fapi_msg.message_id;
+        ind.header.message_length = fapi_msg.message_length;
+        bool unpack_ok =
+            aerial_unpack_nr_crc_indication(&pReadPackedMessage, end, &ind, &vnf_p7_config->_public.codec_config);
+        if (!unpack_ok) {
+          LOG_E(NFAPI_VNF,
+                "%s: failed to unpack CRC.indication (0x%04x) msg_len=%d data_len=%d fapi_len=%u\n",
+                __FUNCTION__,
+                fapi_msg.message_id,
+                msg->msg_len,
+                msg->data_len,
+                fapi_msg.message_length);
+          free_crc_indication(&ind);
+          break;
+        }
+        if (vnf_p7_config->_public.nr_crc_indication) {
+          (vnf_p7_config->_public.nr_crc_indication)(&ind);
+        }
+        free_crc_indication(&ind);
+        break;
+      }
+      case NFAPI_NR_PHY_MSG_TYPE_UCI_INDICATION: {
+        nfapi_nr_uci_indication_t ind = {0};
+        ind.header.message_id = fapi_msg.message_id;
+        ind.header.message_length = fapi_msg.message_length;
+        bool unpack_ok =
+            aerial_unpack_nr_uci_indication(&pReadPackedMessage, end, &ind, &vnf_p7_config->_public.codec_config);
+        if (!unpack_ok) {
+          LOG_E(NFAPI_VNF,
+                "%s: failed to unpack UCI.indication (0x%04x) msg_len=%d data_len=%d fapi_len=%u\n",
+                __FUNCTION__,
+                fapi_msg.message_id,
+                msg->msg_len,
+                msg->data_len,
+                fapi_msg.message_length);
+          if (ind.uci_list != NULL) {
+            free_uci_indication(&ind);
+          }
+          break;
+        }
+        if (vnf_p7_config->_public.nr_uci_indication) {
+          (vnf_p7_config->_public.nr_uci_indication)(&ind);
+        }
+        free_uci_indication(&ind);
         break;
       }
       default: {
@@ -205,6 +274,137 @@ bool send_nvipc_msg(nv_ipc_msg_t *send_msg)
   }
 
   ipc->notify(ipc, 1); // notify that there's 1 message in queue
+  return true;
+}
+
+static void tx_tti_sem_post(void)
+{
+  if (ipc == NULL || ipc->tx_tti_sem_post == NULL) {
+    return;
+  }
+  if (ipc->tx_tti_sem_post(ipc) < 0) {
+    LOG_E(NFAPI_VNF, "%s: tx_tti_sem_post failed\n", __FUNCTION__);
+  }
+}
+
+static uint16_t read_le16(const uint8_t *buf)
+{
+  return (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
+}
+
+static uint32_t read_le32(const uint8_t *buf)
+{
+  return (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24);
+}
+
+static void write_le32(uint8_t *buf, uint32_t value)
+{
+  buf[0] = value & 0xff;
+  buf[1] = (value >> 8) & 0xff;
+  buf[2] = (value >> 16) & 0xff;
+  buf[3] = (value >> 24) & 0xff;
+}
+
+static uint32_t align4(uint32_t value)
+{
+  return (value + 3u) & ~3u;
+}
+
+static bool aerial_config_request_use_32bit_tlv_lengths(uint8_t *packed_buf, int32_t *packed_len, uint32_t packed_buf_size)
+{
+  if (packed_buf == NULL || packed_len == NULL || *packed_len < (int32_t)(NFAPI_HEADER_LENGTH + 1)) {
+    return false;
+  }
+
+  const uint32_t body_len = read_le32(&packed_buf[4]);
+  if (body_len != (uint32_t)(*packed_len - NFAPI_HEADER_LENGTH)) {
+    LOG_W(NFAPI_VNF,
+          "CONFIG.request TLV rewrite skipped: header body_len=%u packed_len=%u\n",
+          body_len,
+          *packed_len);
+    return false;
+  }
+
+  uint8_t *body = &packed_buf[NFAPI_HEADER_LENGTH];
+  const uint8_t original_num_tlvs = body[0];
+  if (original_num_tlvs == 0) {
+    return true;
+  }
+
+  uint32_t offsets[256];
+  uint16_t value_lengths[256];
+  uint32_t value_spans[256];
+  uint32_t cursor = 1;
+  uint32_t num_tlvs = 0;
+  while (num_tlvs < original_num_tlvs && cursor < body_len) {
+    if (cursor + 4 > body_len) {
+      LOG_W(NFAPI_VNF,
+            "CONFIG.request TLV rewrite skipped: TLV %u header exceeds body_len=%u\n",
+            num_tlvs,
+            body_len);
+      return false;
+    }
+    const uint16_t value_len = read_le16(&body[cursor + 2]);
+    const uint32_t value_span = align4(value_len);
+    if (cursor + 4 + value_span > body_len) {
+      LOG_W(NFAPI_VNF,
+            "CONFIG.request TLV rewrite skipped: TLV %u length=%u exceeds body_len=%u at offset=%u\n",
+            num_tlvs,
+            value_len,
+            body_len,
+            cursor);
+      return false;
+    }
+    offsets[num_tlvs] = cursor;
+    value_lengths[num_tlvs] = value_len;
+    value_spans[num_tlvs] = value_span;
+    cursor += 4 + value_span;
+    num_tlvs++;
+  }
+
+  if (cursor != body_len) {
+    LOG_W(NFAPI_VNF,
+          "CONFIG.request TLV rewrite skipped: parsed_len=%u body_len=%u num_tlvs=%u\n",
+          cursor,
+          body_len,
+          original_num_tlvs);
+    return false;
+  }
+
+  const uint32_t extra_len = 2u * num_tlvs;
+  const uint32_t new_body_len = body_len + extra_len;
+  if (new_body_len + NFAPI_HEADER_LENGTH > packed_buf_size) {
+    LOG_E(NFAPI_VNF,
+          "CONFIG.request TLV rewrite failed: new_len=%u exceeds msg buffer size=%u\n",
+          new_body_len + NFAPI_HEADER_LENGTH,
+          packed_buf_size);
+    return false;
+  }
+
+  if (num_tlvs != original_num_tlvs) {
+    LOG_D(NFAPI_VNF,
+          "CONFIG.request TLV count adjusted for Aerial: encoded=%u advertised=%u\n",
+          num_tlvs,
+          original_num_tlvs);
+    body[0] = num_tlvs;
+  }
+
+  for (int i = num_tlvs - 1; i >= 0; --i) {
+    const uint32_t old_offset = offsets[i];
+    const uint32_t new_offset = old_offset + 2u * i;
+    memmove(&body[new_offset + 6], &body[old_offset + 4], value_spans[i]);
+    body[new_offset] = body[old_offset];
+    body[new_offset + 1] = body[old_offset + 1];
+    write_le32(&body[new_offset + 2], value_lengths[i]);
+  }
+
+  write_le32(&packed_buf[4], new_body_len);
+  *packed_len = new_body_len + NFAPI_HEADER_LENGTH;
+  LOG_D(NFAPI_VNF,
+        "CONFIG.request TLVs converted for Aerial SCF 10.04: num_tlvs=%u old_len=%u new_len=%u\n",
+        num_tlvs,
+        body_len + NFAPI_HEADER_LENGTH,
+        *packed_len);
   return true;
 }
 
@@ -249,8 +449,14 @@ bool aerial_nr_send_p5_message(vnf_t *vnf, uint16_t p5_idx, nfapi_nr_p4_p5_messa
       release_msg(&send_msg);
       return false;
     }
-    // Set the length
-    send_msg.msg_len = packedMessageLengthFAPI + 8; // adding 8 to account for the size of the FAPI header
+    // P5 pack returns the full FAPI message length, including the 8-byte FAPI header.
+    send_msg.msg_len = packedMessageLengthFAPI;
+    if (msg->message_id == NFAPI_NR_PHY_MSG_TYPE_CONFIG_REQUEST) {
+      if (!aerial_config_request_use_32bit_tlv_lengths(send_msg.msg_buf, &send_msg.msg_len, get_cpu_msg_buf_size())) {
+        release_msg(&send_msg);
+        return false;
+      }
+    }
 
     if (has_separate_dbt_payload) {
       AssertFatal(send_msg.data_buf != NULL, "CONFIG.request DBT path: data buffer is NULL\n");
@@ -277,7 +483,11 @@ bool aerial_nr_send_p5_message(vnf_t *vnf, uint16_t p5_idx, nfapi_nr_p4_p5_messa
     }
 
     // Send
-    return send_nvipc_msg(&send_msg);
+    bool sent = send_nvipc_msg(&send_msg);
+    if (sent) {
+      tx_tti_sem_post();
+    }
+    return sent;
   } else {
     NFAPI_TRACE(NFAPI_TRACE_INFO, "%s() cannot find pnf info for p5_idx:%d\n", __FUNCTION__, p5_idx);
     return false;
@@ -456,6 +666,19 @@ int oai_fapi_tx_data_req(nfapi_nr_tx_data_request_t *tx_data_req)
   tx_data_req->header.phy_id = 1; // DJP HACK TODO FIXME - need to pass this around!!!!
   tx_data_req->header.message_id = NFAPI_NR_PHY_MSG_TYPE_TX_DATA_REQUEST;
 
+  static int tx_data_log_count = 0;
+  if (tx_data_log_count++ < 200) {
+    uint16_t first_idx = tx_data_req->Number_of_PDUs > 0 ? tx_data_req->pdu_list[0].PDU_index : 0;
+    uint32_t first_len = tx_data_req->Number_of_PDUs > 0 ? tx_data_req->pdu_list[0].PDU_length : 0;
+    LOG_D(NFAPI_VNF,
+          "AERIAL TX TX_DATA SFN/SLOT %u.%u nPDUs=%u first_idx=%u first_len=%u\n",
+          tx_data_req->SFN,
+          tx_data_req->Slot,
+          tx_data_req->Number_of_PDUs,
+          first_idx,
+          first_len);
+  }
+
   bool retval = p7_config->send_p7_msg(get_p7_vnf(), &tx_data_req->header);
   if (!retval) {
     LOG_E(PHY, "%s() Problem sending retval:%d\n", __FUNCTION__, retval);
@@ -472,6 +695,42 @@ int oai_fapi_dl_tti_req(nfapi_nr_dl_tti_request_t *dl_config_req)
   dl_config_req->header.message_id = NFAPI_NR_PHY_MSG_TYPE_DL_TTI_REQUEST;
   dl_config_req->header.phy_id = 1; // DJP HACK TODO FIXME - need to pass this around!!!!
 
+  static int dl_tti_log_count = 0;
+  if (dl_tti_log_count++ < 200) {
+    unsigned pdcch = 0;
+    unsigned pdsch = 0;
+    unsigned csirs = 0;
+    unsigned ssb = 0;
+    for (int i = 0; i < dl_config_req->dl_tti_request_body.nPDUs; ++i) {
+      switch (dl_config_req->dl_tti_request_body.dl_tti_pdu_list[i].PDUType) {
+        case NFAPI_NR_DL_TTI_PDCCH_PDU_TYPE:
+          ++pdcch;
+          break;
+        case NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE:
+          ++pdsch;
+          break;
+        case NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE:
+          ++csirs;
+          break;
+        case NFAPI_NR_DL_TTI_SSB_PDU_TYPE:
+          ++ssb;
+          break;
+        default:
+          break;
+      }
+    }
+    LOG_D(NFAPI_VNF,
+          "AERIAL TX DL_TTI SFN/SLOT %u.%u nPDUs=%u nGroup=%u pdcch=%u pdsch=%u csirs=%u ssb=%u\n",
+          dl_config_req->SFN,
+          dl_config_req->Slot,
+          dl_config_req->dl_tti_request_body.nPDUs,
+          dl_config_req->dl_tti_request_body.nGroup,
+          pdcch,
+          pdsch,
+          csirs,
+          ssb);
+  }
+
   bool retval = p7_config->send_p7_msg(get_p7_vnf(), &dl_config_req->header);
   dl_config_req->dl_tti_request_body.nPDUs = 0;
   dl_config_req->dl_tti_request_body.nGroup = 0;
@@ -486,10 +745,16 @@ int oai_fapi_send_end_request(int cell, uint32_t frame, uint32_t slot){
   nfapi_vnf_p7_config_t *p7_config = get_p7_vnf_config();
   nfapi_nr_slot_indication_scf_t nr_slot_resp = {.header.message_id = 0x8F, .sfn = frame, .slot = slot};
 
+  static int slot_resp_log_count = 0;
+  if (slot_resp_log_count++ < 100) {
+    LOG_D(NFAPI_VNF, "AERIAL TX SLOT.response SFN/SLOT %u.%u\n", frame, slot);
+  }
+
   bool retval = p7_config->send_p7_msg(get_p7_vnf(), &nr_slot_resp.header);
   if (!retval) {
     LOG_E(PHY, "%s() Problem sending retval:%d\n", __FUNCTION__, retval);
+  } else {
+    tx_tti_sem_post();
   }
   return retval;
 }
-

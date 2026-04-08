@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+
+export PATH="/opt/asn1c/bin:${PATH}"
+
+export AERIAL_ROOT="${AERIAL_ROOT:-/opt/nvidia/cuBB}"
+export NVIPC_INCLUDE="${NVIPC_INCLUDE:-${AERIAL_ROOT}/cuPHY-CP/gt_common_libs/nvIPC/include}"
+export NVLOG_INCLUDE="${NVLOG_INCLUDE:-${AERIAL_ROOT}/cuPHY/nvlog/include}"
+export NVIPC_LIBDIR="${NVIPC_LIBDIR:-${AERIAL_ROOT}/build.x86_64/cuPHY-CP/gt_common_libs/nvIPC}"
+export NVLOG_LIBDIR="${NVLOG_LIBDIR:-${AERIAL_ROOT}/build.x86_64/cuPHY/nvlog}"
+
+export C_INCLUDE_PATH="${NVIPC_INCLUDE}:${NVLOG_INCLUDE}:${C_INCLUDE_PATH:-}"
+export CPLUS_INCLUDE_PATH="${NVIPC_INCLUDE}:${NVLOG_INCLUDE}:${CPLUS_INCLUDE_PATH:-}"
+export LIBRARY_PATH="${NVIPC_LIBDIR}:${NVLOG_LIBDIR}:${LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="${NVIPC_LIBDIR}:${NVLOG_LIBDIR}:${LD_LIBRARY_PATH:-}"

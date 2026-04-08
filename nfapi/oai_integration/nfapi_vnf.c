@@ -730,7 +730,7 @@ int phy_nr_rx_data_indication(nfapi_nr_rx_data_indication_t *ind)
         ind->sfn,
         ind->slot,
         ind->number_of_pdus,
-        ind->pdu_list[0].pdu);
+        ind->number_of_pdus > 0 && ind->pdu_list != NULL ? ind->pdu_list[0].pdu : NULL);
 
   if (NFAPI_MODE == NFAPI_MODE_VNF || NFAPI_MODE == NFAPI_MODE_AERIAL) {
     nfapi_nr_rx_data_indication_t *rx_ind = CALLOC(1, sizeof(*rx_ind));
@@ -897,26 +897,19 @@ int phy_nr_slot_indication(nfapi_nr_slot_indication_scf_t *ind)
   ifi->NR_slot_indication(ind, &sched_response);
 
 #ifdef ENABLE_AERIAL
-    bool send_slt_resp = false;
     if (sched_response.DL_req.dl_tti_request_body.nPDUs> 0) {
       oai_fapi_dl_tti_req(&sched_response.DL_req);
-      send_slt_resp = true;
-    }
-    if (sched_response.UL_tti_req.n_pdus > 0) {
-      oai_fapi_ul_tti_req(&sched_response.UL_tti_req);
-      send_slt_resp = true;
     }
     if (sched_response.TX_req.Number_of_PDUs > 0) {
       oai_fapi_tx_data_req(&sched_response.TX_req);
-      send_slt_resp = true;
+    }
+    if (sched_response.UL_tti_req.n_pdus > 0) {
+      oai_fapi_ul_tti_req(&sched_response.UL_tti_req);
     }
     if (sched_response.UL_dci_req.numPdus > 0) {
       oai_fapi_ul_dci_req(&sched_response.UL_dci_req);
-      send_slt_resp = true;
     }
-    if (send_slt_resp) {
-      oai_fapi_send_end_request(0, ind->sfn, ind->slot);
-    }
+    oai_fapi_send_end_request(0, ind->sfn, ind->slot);
 #else
   if (sched_response.DL_req.dl_tti_request_body.nPDUs > 0)
     oai_nfapi_dl_tti_req(&sched_response.DL_req);

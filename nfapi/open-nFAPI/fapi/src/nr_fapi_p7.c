@@ -1504,15 +1504,21 @@ uint8_t unpack_ul_dci_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *msg
 static uint8_t pack_tx_data_pdu_list_value(void *tlv, uint8_t **ppWritePackedMsg, uint8_t *end, uint32_t *payload_offset)
 {
   nfapi_nr_pdu_t *value = (nfapi_nr_pdu_t *)tlv;
-  if (!(push32(value->PDU_length, ppWritePackedMsg, end) && push16(value->PDU_index, ppWritePackedMsg, end)
-        && push32(value->num_TLV, ppWritePackedMsg, end)))
+  if (!(push32(value->PDU_length, ppWritePackedMsg, end) && push16(value->PDU_index, ppWritePackedMsg, end)))
+    return 0;
+#ifdef ENABLE_AERIAL
+  // Aerial 25.3 SCF_FAPI_10_04 expects CWIndex between PDUIndex and numTLV.
+  if (!push8(0, ppWritePackedMsg, end))
+    return 0;
+#endif
+  if (!push32(value->num_TLV, ppWritePackedMsg, end))
     return 0;
 
   for (int i = 0; i < value->num_TLV; ++i) {
     if (!push16(value->TLVs[i].tag, ppWritePackedMsg, end))
       return 0;
 #ifdef ENABLE_AERIAL
-    if (!push16(value->TLVs[i].length, ppWritePackedMsg, end))
+    if (!push32(value->TLVs[i].length, ppWritePackedMsg, end))
       return 0;
 #else
     if (!push32(value->TLVs[i].length, ppWritePackedMsg, end))

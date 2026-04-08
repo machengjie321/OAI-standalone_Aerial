@@ -1016,7 +1016,7 @@ uint8_t pack_nr_config_request(void *msg, uint8_t **ppWritePackedMsg, uint8_t *e
 #endif
   retval &=
       pack_nr_tlv(NFAPI_NR_CONFIG_BETA_PSS_TAG, &(pNfapiMsg->ssb_table.beta_pss), ppWritePackedMsg, end, &pack_uint8_tlv_value);
-  numTLVs++;
+  numTLVs += pNfapiMsg->ssb_table.beta_pss.tl.tag == NFAPI_NR_CONFIG_BETA_PSS_TAG;
 
   retval &=
       pack_nr_tlv(NFAPI_NR_CONFIG_SSB_PERIOD_TAG, &(pNfapiMsg->ssb_table.ssb_period), ppWritePackedMsg, end, &pack_uint8_tlv_value);
@@ -1234,13 +1234,15 @@ uint8_t pack_nr_config_request(void *msg, uint8_t **ppWritePackedMsg, uint8_t *e
   // only increase if it was set
   numTLVs += pNfapiMsg->analog_beamforming_ve.analog_bf_vendor_ext.tl.tag == NFAPI_NR_FAPI_ANALOG_BF_VENDOR_EXTENSION_TAG;
 #endif
+#ifndef ENABLE_AERIAL
   retval &= pack_nr_tlv(NFAPI_NR_FAPI_SSB_CASE_VENDOR_EXTENSION_TAG,
-                      &(pNfapiMsg->ssb_table.case_v3),
-                      ppWritePackedMsg,
-                      end,
-                      &pack_uint8_tlv_value);
+                        &(pNfapiMsg->ssb_table.case_v3),
+                        ppWritePackedMsg,
+                        end,
+                        &pack_uint8_tlv_value);
 
   numTLVs += pNfapiMsg->ssb_table.case_v3.tl.tag == NFAPI_NR_FAPI_SSB_CASE_VENDOR_EXTENSION_TAG;
+#endif
 
   pNfapiMsg->num_tlv = numTLVs;
   retval &= push8(pNfapiMsg->num_tlv, &pNumTLVFields, end);

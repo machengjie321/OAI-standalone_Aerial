@@ -220,29 +220,33 @@ static void free_unqueued_nfapi_indications(nfapi_nr_rach_indication_t *rach_ind
                                             nfapi_nr_uci_indication_t *uci_ind,
                                             nfapi_nr_rx_data_indication_t *rx_ind,
                                             nfapi_nr_crc_indication_t *crc_ind) {
-  if (rach_ind && rach_ind->number_of_pdus > 0)
-  {
-    free_and_zero(rach_ind->pdu_list);
+  if (rach_ind) {
+    if (rach_ind->number_of_pdus > 0) {
+      free_and_zero(rach_ind->pdu_list);
+    }
     free_and_zero(rach_ind);
   }
-  if (uci_ind && uci_ind->num_ucis > 0)
-  {
-    /* PUCCH fields (HARQ, SR) are freed in handle_nr_uci_pucch_0_1() and
-     * handle_nr_uci_pucch_2_3_4() */
-    free_and_zero(uci_ind->uci_list);
+  if (uci_ind) {
+    if (uci_ind->num_ucis > 0) {
+      /* PUCCH fields (HARQ, SR) are freed in handle_nr_uci_pucch_0_1() and
+       * handle_nr_uci_pucch_2_3_4() */
+      free_and_zero(uci_ind->uci_list);
+    }
     free_and_zero(uci_ind);
   }
-  if (rx_ind && rx_ind->number_of_pdus > 0)
-  {
-    for (int i = 0; i < rx_ind->number_of_pdus; ++i) {
-      free_and_zero(rx_ind->pdu_list[i].pdu);
+  if (rx_ind) {
+    if (rx_ind->number_of_pdus > 0) {
+      for (int i = 0; i < rx_ind->number_of_pdus; ++i) {
+        free_and_zero(rx_ind->pdu_list[i].pdu);
+      }
+      free_and_zero(rx_ind->pdu_list);
     }
-    free_and_zero(rx_ind->pdu_list);
     free_and_zero(rx_ind);
   }
-  if (crc_ind && crc_ind->number_crcs > 0)
-  {
-    free_and_zero(crc_ind->crc_list);
+  if (crc_ind) {
+    if (crc_ind->number_crcs > 0) {
+      free_and_zero(crc_ind->crc_list);
+    }
     free_and_zero(crc_ind);
   }
 }
@@ -416,12 +420,19 @@ static void NR_UL_indication(NR_UL_IND_t *UL_info)
         requeue(&gnb_rx_ind_queue, rx_ind);
       }
       else {
-        AssertFatal(rx_ind->number_of_pdus > 0, "Invalid number of PDUs\n");
-        AssertFatal(crc_ind->number_crcs > 0, "Invalid number of PDUs\n");
-        if (crc_ind->number_crcs != rx_ind->number_of_pdus)
-          match_crc_rx_pdu(rx_ind, crc_ind);
-        UL_info->rx_ind = *rx_ind;
-        UL_info->crc_ind = *crc_ind;
+        if (rx_ind->number_of_pdus == 0 || crc_ind->number_crcs == 0) {
+          LOG_W(NR_PHY,
+                "Dropping empty matched RX/CRC indications for SFN/SLOT %u.%u (rx_pdus=%u crc_pdus=%u)\n",
+                rx_ind->sfn,
+                rx_ind->slot,
+                rx_ind->number_of_pdus,
+                crc_ind->number_crcs);
+        } else {
+          if (crc_ind->number_crcs != rx_ind->number_of_pdus)
+            match_crc_rx_pdu(rx_ind, crc_ind);
+          UL_info->rx_ind = *rx_ind;
+          UL_info->crc_ind = *crc_ind;
+        }
       }
     }
   }
